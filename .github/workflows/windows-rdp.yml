@@ -65,4 +65,4 @@ jobs:
             Start-Sleep -Seconds 60
             Write-Host "[$i/355] Running..."
           }
-        shell: powershell
+
