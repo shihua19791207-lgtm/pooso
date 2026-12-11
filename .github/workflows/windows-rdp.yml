@@ -1,4 +1,4 @@
-name: Win11 26H2 RDP + Tailscale (Only TAILSCALE_AUTHKEY)
+name: Win11 26H2 RDP + Tailscale
 on:
   workflow_dispatch:
 
@@ -14,7 +14,7 @@ jobs:
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
         shell: powershell
 
-      - name: 2. Create RDP Admin User + Auto Generate Password
+      - name: 2. Create RDP Admin User, auto generate password
         id: rdpcreds
         run: |
           $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*'
@@ -28,38 +28,41 @@ jobs:
           Add-LocalGroupMember -Group "Remote Desktop Users" -Member $userName -ErrorAction SilentlyContinue
         shell: powershell
 
-      - name: 3. Install & Connect Tailscale
+      - name: 3. Install & Connect Tailscale VPN
         env:
           TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
         run: |
+          # Download and install Tailscale silently
           Invoke-WebRequest "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" -OutFile "C:\tailscale.msi" -UseBasicParsing
           Start-Process msiexec -ArgumentList "/i C:\tailscale.msi /quiet /norestart TS_WINUI=0" -Wait
           Start-Sleep -Seconds 5
 
+          # Connect to Tailscale network
           & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$Env:TAILSCALE_AUTHKEY" --hostname="win11-26h2-rdp"
           Start-Sleep -Seconds 10
 
+          # Get Tailscale IPv4
           $ts_ip = & "C:\Program Files\Tailscale\tailscale.exe" ip -4 | Select-Object -First 1
           if (-not $ts_ip) {
-            Write-Error "Tailscale 获取 IP 失败"
+            Write-Error "Tailscale IP not obtained"
             exit 1
           }
           echo "TS_IP=$ts_ip" >> $env:GITHUB_ENV
         shell: powershell
 
-      - name: 4. Print Connection Info
+      - name: 4. Show connection info
         run: |
           Write-Host "=========================================="
-          Write-Host "Win11 26H2 RDP Ready"
           Write-Host "Tailscale IP: ${{ env.TS_IP }}"
           Write-Host "Username: NvdAdmin"
-          Write-Host "RDP Password: ${{ steps.rdpcreds.outputs.PASSWORD }}"
+          Write-Host "Password: ${{ steps.rdpcreds.outputs.PASSWORD }}"
           Write-Host "=========================================="
         shell: powershell
 
-      - name: 5. Keep Alive
+      - name: 5. Keep alive
         run: |
           for ($i = 1; $i -le 355; $i++) {
             Start-Sleep -Seconds 60
             Write-Host "[$i/355] Running..."
           }
+        shell: powershell
