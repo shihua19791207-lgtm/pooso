@@ -1,112 +1,66 @@
-name: Windows Cloud RDP
-
-
-
+name: Win11 26H2 RDP + Tailscale (Only TAILSCALE_AUTHKEY)
 on:
-
   workflow_dispatch:
 
-
-
 jobs:
-
   build:
-
-    runs-on: windows-latest
-
+    runs-on: windows-11-26h2
     timeout-minutes: 360
 
-
-
     steps:
-
-      - name: 1. Enable Remote Desktop & Firewall
-
+      - name: 1. Enable RDP & Firewall
         run: |
-
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -name "fDenyTSConnections" -Value 0
-
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name "fDenyTSConnections" -Value 0
           Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+        shell: powershell
 
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -name "UserAuthentication" -Value 0
-
-
-
-      - name: 2. Create Admin Account
-
+      - name: 2. Create RDP Admin User + Auto Generate Password
+        id: rdpcreds
         run: |
+          $chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!@#$%^&*'
+          $rawPwd = -join (1..20 | ForEach-Object { $chars[(Get-Random -Maximum $chars.Length)] })
+          echo "::add-mask::$rawPwd"
+          echo "PASSWORD=$rawPwd" >> $env:GITHUB_OUTPUT
+          $userName = "NvdAdmin"
+          $securePwd = ConvertTo-SecureString $rawPwd -AsPlainText -Force
+          New-LocalUser -Name $userName -Password $securePwd -PasswordNeverExpires -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Administrators" -Member $userName -ErrorAction SilentlyContinue
+          Add-LocalGroupMember -Group "Remote Desktop Users" -Member $userName -ErrorAction SilentlyContinue
+        shell: powershell
 
-          $Password = ConvertTo-SecureString "P@ssw0rd1qazXSW@#" -AsPlainText -Force
-
-          New-LocalUser -Name "NvdAdmin" -Password $Password -PasswordNeverExpires -ErrorAction SilentlyContinue
-
-          Add-LocalGroupMember -Group "Administrators" -Member "NvdAdmin" -ErrorAction SilentlyContinue
-
-          net user runneradmin P@ssw0rd1qazXSW@#
-
-
-
-      - name: 3. Install & Connect Tailscale VPN
-
+      - name: 3. Install & Connect Tailscale
         env:
-
           TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
-
         run: |
-
-          Download and install Tailscale silently
-
-          Invoke-WebRequest "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" -OutFile "C:\tailscale.msi"
-
-          Start-Process msiexec -ArgumentList "/i C:\tailscale.msi /quiet /norestart" -Wait
-
-
-
-          Connect to Tailscale network
-
+          Invoke-WebRequest "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" -OutFile "C:\tailscale.msi" -UseBasicParsing
+          Start-Process msiexec -ArgumentList "/i C:\tailscale.msi /quiet /norestart TS_WINUI=0" -Wait
           Start-Sleep -Seconds 5
 
-          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$Env:TAILSCALE_AUTHKEY" --hostname="github-rdp-server"
+          & "C:\Program Files\Tailscale\tailscale.exe" up --authkey="$Env:TAILSCALE_AUTHKEY" --hostname="win11-26h2-rdp"
+          Start-Sleep -Seconds 10
 
-
-
-          Start-Sleep -Seconds 8
-
-
-
-           Get Tailscale IP
-
-          $ts_ip = & "C:\Program Files\Tailscale\tailscale.exe" ip -4
-
-
-
-          Write-Host ""
-
-          Write-Host "==========================================" -ForegroundColor Green
-
-          Write-Host "  >>> RDP SERVER IS READY! <<<" -ForegroundColor Cyan
-
-          Write-Host "  Tailscale IP : $ts_ip" -ForegroundColor Yellow
-
-          Write-Host "  Username     : NvdAdmin" -ForegroundColor Yellow
-
-          Write-Host "  Password     : P@ssw0rd1qazXSW@#" -ForegroundColor Yellow
-
-          Write-Host "  >> Open mstsc and connect to: $ts_ip" -ForegroundColor Magenta
-
-          Write-Host "==========================================" -ForegroundColor Green
-
-
-
-      - name: 4. Keep Server Alive (48 Hours)
-
-        run: |
-
-          for ($i = 1; $i -le 2880; $i++) {
-
-              Start-Sleep -Seconds 60
-
-              Write-Host "[$i/2880] Server running..."
-
+          $ts_ip = & "C:\Program Files\Tailscale\tailscale.exe" ip -4 | Select-Object -First 1
+          if (-not $ts_ip) {
+            Write-Error "Tailscale 获取 IP 失败"
+            exit 1
           }
+          echo "TS_IP=$ts_ip" >> $env:GITHUB_ENV
+        shell: powershell
 
+      - name: 4. Print Connection Info
+        run: |
+          Write-Host "=========================================="
+          Write-Host "Win11 26H2 RDP Ready"
+          Write-Host "Tailscale IP: ${{ env.TS_IP }}"
+          Write-Host "Username: NvdAdmin"
+          Write-Host "RDP Password: ${{ steps.rdpcreds.outputs.PASSWORD }}"
+          Write-Host "=========================================="
+        shell: powershell
+
+      - name: 5. Keep Alive
+        run: |
+          for ($i = 1; $i -le 355; $i++) {
+            Start-Sleep -Seconds 60
+            Write-Host "[$i/355] Running..."
+          }
+        shell: powershell
